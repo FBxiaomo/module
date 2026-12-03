@@ -55,7 +55,7 @@ export default {
         { label: '已用', value: money(used, 'USD') },
         { label: '总额度', value: money(total, 'USD') },
       ],
-      progress: total > 0 ? { used, limit: total, label: '额度使用率' } : null,
+      progress: total > 0 ? { used, limit: total, label: '账户额度' } : null,
       note: '',
       raw: { credits, key: keyInfo },
     };

@@ -3,6 +3,7 @@ node_modules/
 
 # 调试产物
 *.log
+preview/
 .DS_Store
 .cdp-profile/
 .shot*.png

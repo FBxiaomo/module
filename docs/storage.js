@@ -96,19 +96,61 @@ export async function decryptText(box) {
 /* ---------------- 状态读写 ---------------- */
 
 const DEFAULT_STATE = {
-  settings: { refreshInterval: 60 },
-  providers: {}, // { [id]: { enabled, key: <密文>, keyMask, keyEnc: bool } }
+  // proxyUrl：用户自建转发代理地址，默认空 = 全部直连。
+  // 导入备份时不会恢复这个字段（见 app.js importJson），
+  // 避免别人的备份悄悄把请求改道到不受信任的代理。
+  settings: { refreshInterval: 60, proxyUrl: '' },
+  // { [providerId]: { accounts: [{ id, label, key: <密文>, keyMask, enabled }] } }
+  // 同一服务商可以挂多个账号（多份 Key），每份各自一张卡片
+  providers: {},
 };
+
+/** 账号的稳定 id：卡片的 data-id、走势历史都按它索引 */
+export function newAccountId() {
+  return 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 8);
+}
+
+/**
+ * 旧格式迁移：{ enabled, key, keyMask } → { accounts: [...] }
+ * 迁移出来的账号 id 直接沿用服务商 id，这样老用户已有的走势历史还能对上。
+ */
+function migrateProviders(raw) {
+  const out = {};
+  for (const [pid, conf] of Object.entries(raw || {})) {
+    if (!conf || typeof conf !== 'object') continue;
+    if (Array.isArray(conf.accounts)) {
+      const accounts = conf.accounts.filter((a) => a && typeof a === 'object' && a.key);
+      if (accounts.length) out[pid] = { accounts };
+    } else if (conf.key) {
+      out[pid] = {
+        accounts: [{
+          id: pid,
+          label: '默认账号',
+          key: conf.key,
+          keyMask: conf.keyMask || '',
+          enabled: conf.enabled !== false,
+        }],
+      };
+    }
+  }
+  return out;
+}
 
 export function loadState() {
   try {
     const raw = localStorage.getItem(LS_KEY);
     if (!raw) return structuredClone(DEFAULT_STATE);
     const s = JSON.parse(raw);
-    return {
+    const providers = migrateProviders(s.providers);
+    const next = {
       settings: { ...DEFAULT_STATE.settings, ...(s.settings || {}) },
-      providers: s.providers || {},
+      providers,
     };
+    // 老格式迁移后立刻落盘：否则每次刷新都会重新生成账号 id，走势历史接不上
+    if (JSON.stringify(providers) !== JSON.stringify(s.providers || {})) {
+      try { saveState(next); } catch { /* 配额满就下次再说，不影响本次渲染 */ }
+    }
+    return next;
   } catch {
     return structuredClone(DEFAULT_STATE);
   }
@@ -168,12 +210,19 @@ export function clearHistory() {
 /** 导出时默认不含 Key（换成星号），避免备份文件泄露凭证 */
 export function exportSnapshot(state) {
   const providers = {};
-  for (const [id, c] of Object.entries(state.providers)) {
-    providers[id] = { enabled: !!c.enabled, keyMask: c.keyMask || '', hasKey: !!c.key };
+  for (const [pid, conf] of Object.entries(state.providers || {})) {
+    providers[pid] = {
+      accounts: (conf.accounts || []).map((a) => ({
+        label: a.label || '',
+        keyMask: a.keyMask || '',
+        hasKey: !!a.key,
+        enabled: a.enabled !== false,
+      })),
+    };
   }
   return {
     app: 'module',
-    version: 1,
+    version: 2,
     exportedAt: new Date().toISOString(),
     settings: state.settings,
     providers,

@@ -7,6 +7,7 @@
  */
 
 import { ADAPTERS, byId, CATEGORY_LABEL } from './adapters/index.js';
+import { setProxyContext } from './adapters/_base.js';
 import {
   loadState,
   saveState,
@@ -17,6 +18,7 @@ import {
   pushHistory,
   clearHistory,
   exportSnapshot,
+  newAccountId,
 } from './storage.js';
 
 /* ---------------- 基础工具 ---------------- */
@@ -66,25 +68,27 @@ function toast(msg, isErr = false) {
 /* ---------------- 拉取流程 ---------------- */
 
 /** 把一家服务的查询包成统一的 result，异常也变成 result 而不是抛出 */
-async function runOne(adapter, apiKey) {
+async function runOne(adapter, apiKey, base = {}) {
   const started = Date.now();
+  const identity = {
+    id: base.id || adapter.id,
+    providerId: base.providerId || adapter.id,
+    accountLabel: base.accountLabel || '',
+    name: adapter.name,
+    vendor: adapter.vendor,
+    category: adapter.category,
+  };
   try {
     const r = await adapter.fetchQuota(apiKey);
     return {
-      id: adapter.id,
-      name: adapter.name,
-      vendor: adapter.vendor,
-      category: adapter.category,
+      ...identity,
       latency: Date.now() - started,
       fetchedAt: Date.now(),
       ...r,
     };
   } catch (err) {
     return {
-      id: adapter.id,
-      name: adapter.name,
-      vendor: adapter.vendor,
-      category: adapter.category,
+      ...identity,
       ok: false,
       code: err.code || 'FETCH_FAILED',
       error: err.message || String(err),
@@ -103,41 +107,53 @@ async function loadQuota() {
   btn.querySelector('svg')?.classList.add('spin');
 
   try {
-    const confs = state.stored.providers;
-    const active = Object.entries(confs).filter(([, c]) => c && c.enabled && c.key);
+    // 展开成「账号」粒度：一个服务商下每个启用的账号各拉一次、各出一张卡
+    const jobs = [];
+    for (const [pid, conf] of Object.entries(state.stored.providers || {})) {
+      const adapter = byId[pid];
+      if (!adapter) continue;
+      for (const acc of conf.accounts || []) {
+        if (acc && acc.enabled !== false && acc.key) jobs.push({ adapter, acc });
+      }
+    }
 
-    if (!active.length) {
+    if (!jobs.length) {
       state.results = [];
       renderCards();
       $('#brandSub').textContent = '等待配置';
       return;
     }
 
-    // 并发但限制在 4 个以内，避免一瞬间打满
-    const jobs = active.map(([id, c]) => ({ adapter: byId[id], conf: c })).filter((j) => j.adapter);
     const results = [];
     for (let i = 0; i < jobs.length; i += 4) {
       const slice = jobs.slice(i, i + 4);
       const batch = await Promise.all(
-        slice.map(async ({ adapter, conf }) => {
-          const key = await decryptText(conf.key);
+        slice.map(async ({ adapter, acc }) => {
+          const key = await decryptText(acc.key);
+          const base = {
+            id: acc.id,             // 卡片唯一标识 = 账号 id
+            providerId: adapter.id, // 服务商标识，用于排序与筛选
+            accountLabel: acc.label || '',
+            name: adapter.name,
+            vendor: adapter.vendor,
+            category: adapter.category,
+          };
           if (!key) {
             return {
-              id: adapter.id, name: adapter.name, vendor: adapter.vendor,
-              category: adapter.category, ok: false, code: 'NO_KEY',
+              ...base, ok: false, code: 'NO_KEY',
               error: '本机密钥丢失，无法解密已保存的 Key，请重新填写',
               latency: 0, fetchedAt: Date.now(),
             };
           }
-          return runOne(adapter, key);
+          return runOne(adapter, key, base);
         })
       );
       results.push(...batch);
     }
 
-    // 按 catalog 顺序排列，保证卡片位置稳定
+    // 按 catalog 顺序排列，同一服务商的多个账号排在一起，保证卡片位置稳定
     const order = ADAPTERS.map((a) => a.id);
-    results.sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id));
+    results.sort((a, b) => order.indexOf(a.providerId) - order.indexOf(b.providerId));
     state.results = results;
 
     state.history = pushHistory(results);
@@ -168,9 +184,9 @@ function sparkline(points) {
   const min = Math.min(...vals);
   const max = Math.max(...vals);
   const span = max - min || Math.abs(max) || 1;
-  const W = 84;
-  const H = 22;
-  const pad = 2.5;
+  const W = 64;
+  const H = 16;
+  const pad = 2;
 
   const d = pts.map((p, i) => {
     const x = (i / (pts.length - 1)) * W;
@@ -179,7 +195,7 @@ function sparkline(points) {
   }).join(' ');
 
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" fill="none" aria-hidden="true">
-    <path d="${d}" stroke="#09090b" stroke-width="1.2" stroke-linejoin="round" stroke-linecap="round" opacity="0.75"/>
+    <path d="${d}" stroke="#09090b" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" opacity="0.75"/>
   </svg>`;
 }
 
@@ -193,6 +209,9 @@ function statusOf(r) {
 function errKindOf(r) {
   const code = String(r.code || '').toUpperCase();
   const msg = String(r.error || '');
+  // CORS 要排在 NETWORK 之前：这个原因更需要说清楚，不能笼统说成「连接失败」
+  if (code === 'CORS_BLOCKED') return '接口未开放跨域';
+  if (code === 'PROXY') return '代理不可用';
   if (code === 'AUTH' || /鉴权|unauthor|invalid.*key|token/i.test(msg)) return '凭证无效';
   if (code === 'NO_KEY' || /未配置|没有.*key/i.test(msg)) return '尚未配置';
   if (code === 'RATE_LIMIT' || /限流|rate.?limit|429/i.test(msg)) return '触发限流';
@@ -206,6 +225,12 @@ function cardHtml(r) {
   const cat = CAT_LABEL[r.category] || '按量计费';
   const name = esc(r.name);
   const vendor = esc(r.vendor || '');
+
+  // 同一服务商挂了多个账号时，标题里带上账号名以示区分；只有一个账号就不必占位
+  const multiAccount = state.results.filter((x) => x.providerId === r.providerId).length > 1;
+  const accountTag = multiAccount && r.accountLabel
+    ? `<span class="acct">${esc(r.accountLabel)}</span>`
+    : '';
 
   if (!r.ok) {
     const rawBlock = r.raw
@@ -223,7 +248,7 @@ function cardHtml(r) {
           </div>
         </div>
         <div class="card-body">
-          <h3 class="title">${name}<span class="dash">—</span><span class="sub">${vendor}</span></h3>
+          <h3 class="title">${name}${accountTag}<span class="dash">—</span><span class="sub">${vendor}</span></h3>
           <div class="meta">${cat} · ${esc(r.code || 'ERROR')} · ${timeAgo(r.fetchedAt)}</div>
           <div class="stats">
             <div class="stat"><span>操作</span><button class="link" data-retry="${esc(r.id)}">重新拉取</button></div>
@@ -244,12 +269,17 @@ function cardHtml(r) {
     <div class="stat"><span>${esc(m.label)}</span><b>${esc(m.value)}${m.unit ? ` ${esc(m.unit)}` : ''}</b></div>
   `).join('');
 
+  // 额度条统一显示「剩余」：接口只给 used/limit 的，在这里自行换算成剩余比例。
+  // 填充条也按剩余比例画，数值与视觉方向保持一致；剩余少时才告警。
   let barHtml = '';
   if (r.progress && r.progress.limit > 0) {
-    const pct = Math.min(100, Math.max(0, (r.progress.used / r.progress.limit) * 100));
+    const limit = Number(r.progress.limit);
+    const used = Math.min(limit, Math.max(0, Number(r.progress.used) || 0));
+    const remainPct = Math.min(100, Math.max(0, ((limit - used) / limit) * 100));
+    const label = r.progress.label ? `${r.progress.label}剩余` : '额度剩余';
     barHtml = `
-      <div class="bar ${pct >= 85 ? 'is-warn' : ''}"><i style="width:${pct}%"></i></div>
-      <div class="bar-label"><span>${esc(r.progress.label || '使用率')}</span><span>${pct.toFixed(1)}%</span></div>`;
+      <div class="bar ${remainPct <= 15 ? 'is-warn' : ''}"><i style="width:${remainPct}%"></i></div>
+      <div class="bar-label"><span>${esc(label)}</span><span>${remainPct.toFixed(1)}%</span></div>`;
   }
 
   return `
@@ -266,7 +296,7 @@ function cardHtml(r) {
         </div>
       </div>
       <div class="card-body">
-        <h3 class="title">${name}<span class="dash">—</span><span class="sub">${vendor}</span></h3>
+        <h3 class="title">${name}${accountTag}<span class="dash">—</span><span class="sub">${vendor}</span></h3>
         <div class="meta">${cat} · ${timeAgo(r.fetchedAt)} · ${r.latency ?? 0}MS</div>
         ${stats ? `<div class="stats">${stats}</div>` : ''}
         ${barHtml}
@@ -280,27 +310,8 @@ function visibleResults() {
   return state.results.filter((r) => {
     if (state.filter.cat !== 'all' && r.category !== state.filter.cat) return false;
     if (!q) return true;
-    return `${r.name} ${r.vendor || ''}`.toLowerCase().includes(q);
+    return `${r.name} ${r.vendor || ''} ${r.accountLabel || ''}`.toLowerCase().includes(q);
   });
-}
-
-/** 当前栅格上限列数，要和 CSS 断点保持一致 */
-function columnCount() {
-  if (window.matchMedia('(max-width: 620px)').matches) return 1;
-  if (window.matchMedia('(max-width: 880px)').matches) return 2;
-  if (window.matchMedia('(max-width: 1180px)').matches) return 3;
-  return 4;
-}
-
-/**
- * 卡片数不足以铺满一整行时，让卡片平分整行，而不是留出带分隔线的空列。
- */
-function applyGridLayout(grid, count) {
-  const max = columnCount();
-  const cols = Math.min(max, Math.max(1, count));
-  grid.style.setProperty('--cols', String(cols));
-  grid.classList.toggle('grid--tight', cols < max);
-  grid.classList.toggle('grid--single', cols === 1);
 }
 
 function renderCards() {
@@ -309,15 +320,18 @@ function renderCards() {
   const list = visibleResults();
 
   const total = state.results.length;
+  // 卡片数按「账号」算，服务商数单独统计，多账号时两个数字才说得清
+  const providerCount = new Set(state.results.map((r) => r.providerId)).size;
+  const listProviders = new Set(list.map((r) => r.providerId)).size;
+  const cardText = (n) => (n === 1 ? '1 张卡' : `${n} 张卡`);
   $('#countLabel').textContent = total === 0
-    ? '0 个服务商'
+    ? '0 张卡'
     : list.length === total
-      ? `${total} 个服务商`
-      : `${list.length} / ${total} 个服务商`;
+      ? `${providerCount} 个服务商 · ${cardText(total)}`
+      : `${listProviders} / ${providerCount} 个服务商 · ${cardText(list.length)}`;
 
   if (!list.length) {
     grid.innerHTML = '';
-    grid.style.removeProperty('--cols');
     empty.hidden = false;
     if (total === 0) {
       $('#emptyTitle').textContent = '还没有配置任何服务商';
@@ -332,7 +346,6 @@ function renderCards() {
   }
 
   empty.hidden = true;
-  applyGridLayout(grid, list.length);
   grid.innerHTML = list.map(cardHtml).join('');
 }
 
@@ -341,10 +354,27 @@ function renderCards() {
 function renderProviderList() {
   const wrap = $('#providerList');
   wrap.innerHTML = ADAPTERS.map((item) => {
-    const conf = state.stored.providers[item.id] || {};
-    const has = !!conf.key;
-    const statusCls = has ? 'on' : 'off';
-    const statusText = has ? (conf.enabled ? '启用' : '停用') : '未配置';
+    const conf = state.stored.providers[item.id] || { accounts: [] };
+    const accounts = conf.accounts || [];
+    const activeCount = accounts.filter((a) => a.enabled !== false).length;
+
+    const statusCls = accounts.length ? 'on' : 'off';
+    const statusText = accounts.length
+      ? `${activeCount}/${accounts.length} 启用`
+      : '未配置';
+
+    const rows = accounts.map((acc) => `
+      <div class="account-row" data-acc="${esc(acc.id)}">
+        <div class="account-main">
+          <span class="account-label" title="${esc(acc.label || '')}">${esc(acc.label || '未命名账号')}</span>
+          <span class="account-mask">${esc(acc.keyMask || '已配置')}</span>
+        </div>
+        <div class="account-actions">
+          <button class="btn btn-outline btn-sm" data-act="rename">改名</button>
+          <button class="btn btn-outline btn-sm" data-act="toggle" data-acc="${esc(acc.id)}">${acc.enabled !== false ? '停用' : '启用'}</button>
+          <button class="btn btn-outline btn-sm" data-act="delete" data-acc="${esc(acc.id)}">删除</button>
+        </div>
+      </div>`).join('');
 
     return `
       <div class="provider-item" data-id="${esc(item.id)}">
@@ -353,15 +383,15 @@ function renderProviderList() {
           <span class="provider-vendor">${esc(item.vendor)}</span>
           <span class="provider-status ${statusCls}">${statusText}</span>
         </div>
+        ${rows ? `<div class="account-list">${rows}</div>` : ''}
         <div class="provider-form">
-          <input type="password" class="key-input" placeholder="${has ? esc(conf.keyMask || '已配置') : esc(item.keyHint || 'API Key')}" autocomplete="off" spellcheck="false" />
-          <button class="btn btn-primary btn-sm" data-act="save">保存</button>
+          <input type="password" class="key-input" placeholder="${esc(item.keyHint || 'API Key')}" autocomplete="off" spellcheck="false" />
+          <button class="btn btn-primary btn-sm" data-act="save">添加</button>
         </div>
         <div class="provider-actions">
           ${item.consoleUrl ? `<a class="link" href="${esc(item.consoleUrl)}" target="_blank" rel="noreferrer noopener">获取 Key</a>` : '<span></span>'}
           <span class="spacer"></span>
-          ${has ? `<button class="btn btn-outline btn-sm" data-act="toggle">${conf.enabled ? '停用' : '启用'}</button>
-                   <button class="btn btn-outline btn-sm" data-act="delete">删除</button>` : ''}
+          ${accounts.length ? `<span class="hint-inline">同一家可加多个账号，各自出卡</span>` : ''}
         </div>
       </div>`;
   }).join('');
@@ -371,9 +401,11 @@ async function handleProviderAction(e) {
   const btn = e.target.closest('[data-act]');
   if (!btn) return;
   const item = btn.closest('.provider-item');
-  const id = item.dataset.id;
+  const pid = item.dataset.id;
   const act = btn.dataset.act;
   const providers = state.stored.providers;
+  const conf = providers[pid] || (providers[pid] = { accounts: [] });
+  if (!Array.isArray(conf.accounts)) conf.accounts = [];
 
   try {
     if (act === 'save') {
@@ -381,28 +413,55 @@ async function handleProviderAction(e) {
       const val = input.value.trim();
       if (!val) { toast('先填一个 API Key', true); return; }
       btn.disabled = true;
-      providers[id] = {
-        enabled: true,
+      const seq = conf.accounts.length + 1;
+      conf.accounts.push({
+        id: newAccountId(),
+        label: `账号 ${seq}`,
         key: await encryptText(val),
         keyMask: maskKey(val),
-      };
+        enabled: true,
+      });
       saveState(state.stored);
       input.value = '';
       renderProviderList();
-      toast('已保存，正在拉取额度');
+      toast('已添加，正在拉取额度');
       await loadQuota();
     }
 
+    if (act === 'rename') {
+      const row = btn.closest('.account-row');
+      const acc = conf.accounts.find((a) => a.id === row.dataset.acc);
+      if (!acc) return;
+      const next = prompt('给这个账号起个名字', acc.label || '');
+      if (next === null) return;
+      const label = next.trim();
+      if (!label) { toast('名字不能为空', true); return; }
+      acc.label = label;
+      saveState(state.stored);
+      // 已渲染的结果里也同步改名，否则要等下次刷新卡片才变
+      for (const r of state.results) {
+        if (r.id === acc.id) r.accountLabel = label;
+      }
+      renderProviderList();
+      renderCards();
+    }
+
     if (act === 'toggle') {
-      if (providers[id]) providers[id].enabled = !providers[id].enabled;
+      const acc = conf.accounts.find((a) => a.id === btn.dataset.acc);
+      if (!acc) return;
+      acc.enabled = acc.enabled === false;
       saveState(state.stored);
       renderProviderList();
       await loadQuota();
     }
 
     if (act === 'delete') {
-      if (!confirm('删除后需要重新填 Key，确定吗？')) return;
-      delete providers[id];
+      const id = btn.dataset.acc;
+      const acc = conf.accounts.find((a) => a.id === id);
+      if (!acc) return;
+      if (!confirm(`删除账号「${acc.label || '未命名'}」？需要重新填 Key 才能恢复。`)) return;
+      conf.accounts = conf.accounts.filter((a) => a.id !== id);
+      if (!conf.accounts.length) delete providers[pid];
       saveState(state.stored);
       renderProviderList();
       state.results = state.results.filter((r) => r.id !== id);
@@ -424,6 +483,33 @@ function openDrawer() {
 function closeDrawer() {
   $('#drawer').hidden = true;
   $('#drawerMask').hidden = true;
+}
+
+/* ---------------- 转发代理（可选，仅小米用） ---------------- */
+
+function applyProxyContext() {
+  setProxyContext({ url: state.stored.settings.proxyUrl || '' });
+  const on = !!state.stored.settings.proxyUrl;
+  const el = $('#proxyState');
+  if (el) {
+    el.textContent = on ? '已启用' : '未启用';
+    el.classList.toggle('on', on);
+  }
+}
+
+function saveProxyUrl() {
+  const input = $('#proxyUrl');
+  const raw = input.value.trim().replace(/\/+$/, '');
+  if (raw && !/^https?:\/\//i.test(raw)) {
+    toast('代理地址要以 http:// 或 https:// 开头', true);
+    return;
+  }
+  state.stored.settings.proxyUrl = raw;
+  saveState(state.stored);
+  input.value = raw;
+  applyProxyContext();
+  toast(raw ? '已启用代理，正在重新拉取' : '已恢复直连');
+  loadQuota();
 }
 
 /* ---------------- 自动刷新 ---------------- */
@@ -456,7 +542,8 @@ async function importJson(file) {
   const text = await file.text();
   const data = JSON.parse(text);
   if (data.app !== 'module') throw new Error('不是 Module 的备份文件');
-  // 备份里不含明文 Key，只能恢复设置与历史；Key 需要重填
+  // 备份里不含明文 Key，只能恢复设置与历史；Key 需要重填。
+  // 注意：故意不恢复 proxyUrl——别人的备份不该把请求改道到不受信任的代理。
   if (data.settings?.refreshInterval) {
     state.stored.settings.refreshInterval = data.settings.refreshInterval;
   }
@@ -516,6 +603,11 @@ $('#refreshInterval').addEventListener('change', (e) => {
   toast('已更新刷新间隔');
 });
 
+$('#proxySave').addEventListener('click', saveProxyUrl);
+$('#proxyUrl').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter') { e.preventDefault(); saveProxyUrl(); }
+});
+
 $('#exportBtn').addEventListener('click', () => {
   downloadJson(exportSnapshot(state.stored), `module-backup-${Date.now()}.json`);
   toast('已导出（不含 Key）');
@@ -544,6 +636,8 @@ $('#clearBtn').addEventListener('click', async () => {
   renderProviderList();
   renderCards();
   $('#refreshInterval').value = state.stored.settings.refreshInterval;
+  $('#proxyUrl').value = state.stored.settings.proxyUrl || '';
+  applyProxyContext();
   toast('已清空');
 });
 
@@ -561,23 +655,18 @@ document.addEventListener('visibilitychange', () => {
   }
 });
 
-let lastCols = columnCount();
-window.addEventListener('resize', () => {
-  const c = columnCount();
-  if (c !== lastCols) {
-    lastCols = c;
-    renderCards();
-  }
-});
-
 /* ---------------- 起飞 ---------------- */
 
 function boot() {
   renderProviderList();
   $('#refreshInterval').value = state.stored.settings.refreshInterval;
+  $('#proxyUrl').value = state.stored.settings.proxyUrl || '';
+  applyProxyContext();
 
-  const configured = Object.values(state.stored.providers).filter((c) => c && c.key).length;
-  $('#brandSub').textContent = configured ? `${configured} 个已配置` : '等待配置';
+  const configured = Object.values(state.stored.providers)
+    .flatMap((c) => c.accounts || [])
+    .filter((a) => a && a.key).length;
+  $('#brandSub').textContent = configured ? `${configured} 个账号` : '等待配置';
   renderCards();
   loadQuota();
   startAutoRefresh();

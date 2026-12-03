@@ -60,7 +60,6 @@ export default {
       throw new AdapterError('usage 里没有任何计量器数据', { raw: json });
     }
 
-    const remaining = 100 - main.percent;
     const limited = Object.entries(meters).filter(([, m]) => m.status === 'rate-limited');
 
     const metrics = [];
@@ -83,17 +82,18 @@ export default {
       note = untilText(main.resetsAt);
     }
 
+    // 大数字统一显示「已用」；额度条由前端统一换算成「剩余」
     return {
       ok: true,
       level: limited.length ? 'warn' : 'ok',
       headline: {
-        label: '月度剩余额度',
-        value: remaining,
+        label: '月度已用',
+        value: main.percent,
         unit: '%',
-        display: `${remaining}%`,
+        display: `${main.percent}%`,
       },
       metrics,
-      progress: { used: main.percent, limit: 100, label: '月额度使用率' },
+      progress: { used: main.percent, limit: 100, label: '本月额度' },
       note,
       raw: json,
     };

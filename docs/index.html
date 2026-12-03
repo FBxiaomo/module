@@ -56,7 +56,7 @@
         <button class="chip" data-cat="subscription">订阅制</button>
         <button class="chip" data-cat="api">按量计费</button>
       </div>
-      <span class="count" id="countLabel">0 个服务商</span>
+      <span class="count" id="countLabel">0 张卡</span>
     </div>
 
     <div class="grid" id="grid"></div>
@@ -88,7 +88,7 @@
   <div class="drawer-body">
     <section class="drawer-section">
       <h3>服务商</h3>
-      <p class="hint">只填你要用的，其余留空。Key 加密后存在本机，刷新页面不用重填。</p>
+      <p class="hint">只填你要用的，其余留空。同一家服务商有多个账号，可以分别添加，每个账号各出一张卡片。Key 加密后存在本机，刷新页面不用重填。</p>
       <div id="providerList" class="provider-list"></div>
     </section>
 
@@ -101,6 +101,26 @@
           <span class="unit">秒</span>
         </span>
       </label>
+    </section>
+
+    <section class="drawer-section">
+      <h3>转发代理（可选）</h3>
+      <p class="hint">
+        仅用于 Xiaomi MiMo—小米 的财务接口（它没有开放跨域）。留空则直连，小米卡片会显示「接口未开放跨域」。
+      </p>
+      <p class="hint warn">
+        <strong>填了代理之后，你的小米 API Key 会以明文经过该代理。</strong>
+        请只填自己部署、自己信任的代理；不要用别人提供的地址。
+      </p>
+      <div class="provider-form">
+        <input type="text" id="proxyUrl" placeholder="https://xxx.workers.dev（留空 = 直连）" autocomplete="off" spellcheck="false" />
+        <button class="btn btn-primary btn-sm" id="proxySave">保存</button>
+      </div>
+      <div class="provider-actions">
+        <a class="link" href="https://github.com/fbxiaomo/module/blob/main/proxy/worker.js" target="_blank" rel="noreferrer noopener">Worker 模板与部署说明</a>
+        <span class="spacer"></span>
+        <span class="hint-inline" id="proxyState">未启用</span>
+      </div>
     </section>
 
     <section class="drawer-section">
