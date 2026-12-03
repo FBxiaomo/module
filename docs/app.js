@@ -545,19 +545,54 @@ async function importJson(file) {
   const text = await file.text();
   const data = JSON.parse(text);
   if (data.app !== 'module') throw new Error('不是 Module 的备份文件');
-  // 备份里不含明文 Key，只能恢复设置与历史；Key 需要重填。
   // 注意：故意不恢复 proxyUrl——别人的备份不该把请求改道到不受信任的代理。
   if (data.settings?.refreshInterval) {
     state.stored.settings.refreshInterval = data.settings.refreshInterval;
   }
+
+  // 恢复账号：备份里是明文 Key，用本机的加密主密钥重新加密后入库，
+  // 这样「导出 → 换浏览器 → 导入」能完整走通。账号 id 一并恢复，走势历史才能对上。
+  let restoredKeys = false;
+  if (data.providers && typeof data.providers === 'object') {
+    const providers = {};
+    for (const [pid, conf] of Object.entries(data.providers)) {
+      if (!conf || !Array.isArray(conf.accounts)) continue;
+      const accounts = [];
+      for (const a of conf.accounts) {
+        if (!a || !a.key) continue; // 旧版备份只有打码 Key，没有明文可恢复，跳过
+        accounts.push({
+          id: a.id || newAccountId(),
+          label: a.label || '',
+          key: await encryptText(a.key),
+          keyMask: maskKey(a.key),
+          enabled: a.enabled !== false,
+        });
+      }
+      if (accounts.length) providers[pid] = { accounts };
+    }
+    if (Object.keys(providers).length) {
+      // 备份里有明文 Key：整体替换，以备份为准
+      state.stored.providers = providers;
+      state.results = []; // 旧账号的卡片结果立即作废，等 loadQuota 重拉
+      restoredKeys = true;
+    }
+    // 备份里没有明文 Key（v2 旧格式）时不动现有账号，避免导入把 Key 清掉
+  }
+
   saveState(state.stored);
   if (data.history) {
     localStorage.setItem('module.history.v1', JSON.stringify(data.history));
     state.history = data.history;
   }
   $('#refreshInterval').value = state.stored.settings.refreshInterval;
+  renderProviderList();
   renderCards();
-  toast('已导入（Key 需重新填写）');
+  if (restoredKeys) {
+    toast('已导入：账号、Key、设置与历史全部恢复');
+    loadQuota(); // 拉一次余额，卡片立即有数据
+  } else {
+    toast('已导入设置与历史（备份不含明文 Key，账号未动）');
+  }
 }
 
 /* ---------------- 事件绑定 ---------------- */
@@ -611,9 +646,14 @@ $('#proxyUrl').addEventListener('keydown', (e) => {
   if (e.key === 'Enter') { e.preventDefault(); saveProxyUrl(); }
 });
 
-$('#exportBtn').addEventListener('click', () => {
-  downloadJson(exportSnapshot(state.stored), `module-backup-${Date.now()}.json`);
-  toast('已导出（不含 Key）');
+$('#exportBtn').addEventListener('click', async () => {
+  try {
+    const snap = await exportSnapshot(state.stored);
+    downloadJson(snap, `module-backup-${Date.now()}.json`);
+    toast('已导出（含明文 Key，请妥善保管备份文件）');
+  } catch (err) {
+    toast(`导出失败：${err.message}`, true);
+  }
 });
 
 $('#importBtn').addEventListener('click', () => $('#importFile').click());
