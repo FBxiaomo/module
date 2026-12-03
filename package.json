@@ -1,0 +1,19 @@
+{
+  "name": "module",
+  "version": "2.0.0",
+  "private": true,
+  "description": "Module — 纯静态的 AI 额度面板，一屏看清所有 AI 服务的余额与用量",
+  "type": "module",
+  "scripts": {
+    "dev": "npx --yes serve docs -l 5173",
+    "start": "npx --yes serve docs -l 5173"
+  },
+  "keywords": [
+    "ai",
+    "quota",
+    "balance",
+    "dashboard",
+    "static-site"
+  ],
+  "license": "MIT"
+}

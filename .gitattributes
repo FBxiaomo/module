@@ -1,0 +1,11 @@
+# 统一换行符，避免 CRLF 干扰 diff
+* text=auto eol=lf
+
+# 依赖
+node_modules/
+
+# 调试产物
+*.log
+.DS_Store
+.cdp-profile/
+.shot*.png
