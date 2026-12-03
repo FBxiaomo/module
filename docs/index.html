@@ -3,13 +3,29 @@
 <head>
 <meta charset="UTF-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
-<meta name="color-scheme" content="light" />
+<meta name="color-scheme" content="light dark" />
 <meta name="theme-color" content="#fafafa" />
+<script>
+  // 首屏前先定主题（避免刷新闪白）：优先用保存在 localStorage 的选择，否则跟随系统。
+  // 与 app.js 的 applyTheme / setThemePreference 用同一份约定：
+  // settings.theme ∈ 'light' | 'dark' | ''（空 = 跟随系统）。
+  (function () {
+    var theme = '';
+    try {
+      var saved = JSON.parse(localStorage.getItem('module.state.v1') || 'null');
+      theme = (saved && saved.settings && saved.settings.theme) || '';
+    } catch (e) { /* 状态坏了就当没有 */ }
+    if (theme !== 'light' && theme !== 'dark') {
+      theme = matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light';
+    }
+    document.documentElement.dataset.theme = theme;
+  })();
+</script>
 <meta name="description" content="Module — 在一屏里看清所有 AI 服务的余额与额度。纯静态，数据只存在你的浏览器里。" />
 <title>Module — AI 额度面板</title>
 <link rel="preconnect" href="https://fonts.googleapis.com" />
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500&display=swap" rel="stylesheet" />
+<link href="https://fonts.googleapis.com/css2?family=Geist:wght@400;500;600&family=IBM+Plex+Mono:wght@400;500;600&display=swap" rel="stylesheet" />
 <link rel="stylesheet" href="./style.css" />
 </head>
 <body>
@@ -22,14 +38,12 @@
         <span class="brand-sub" id="brandSub">启动中</span>
       </div>
 
-      <label class="search">
-        <svg viewBox="0 0 24 24" fill="none" class="search-icon" aria-hidden="true">
-          <circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="1.6"/>
-          <path d="m16 16 4.5 4.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>
-        </svg>
-        <input id="searchInput" type="text" placeholder="搜索服务商" autocomplete="off" spellcheck="false" />
-        <kbd>⌘K</kbd>
-      </label>
+      <div class="header-search">
+        <svg xmlns="http://www.w3.org/2000/svg" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m21 21-4.34-4.34"/><circle cx="11" cy="11" r="8"/></svg>
+        <input id="searchInput" type="text" placeholder="搜索" autocomplete="off" spellcheck="false" />
+        <button type="button" class="header-search__clear" id="searchClear" hidden>清空</button>
+        <kbd class="header-search__kbd" aria-hidden="true"><span>⌘</span>K</kbd>
+      </div>
 
       <div class="header-actions">
         <span class="countdown" id="countdown"></span>
@@ -37,8 +51,19 @@
           <svg viewBox="0 0 24 24" fill="none" class="icon"><path d="M20 11a8 8 0 1 0-.6 4M20 5v6h-6" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round"/></svg>
           <span>刷新</span>
         </button>
+        <div class="theme-toggle" id="themeToggle" role="group" aria-label="配色方案">
+          <button type="button" class="theme-toggle__option" data-theme-option="system" aria-pressed="true" aria-label="跟随系统" title="系统">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><line x1="8" x2="16" y1="21" y2="21"/><line x1="12" x2="12" y1="17" y2="21"/></svg>
+          </button>
+          <button type="button" class="theme-toggle__option" data-theme-option="light" aria-pressed="false" aria-label="浅色模式" title="浅色">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/></svg>
+          </button>
+          <button type="button" class="theme-toggle__option" data-theme-option="dark" aria-pressed="false" aria-label="深色模式" title="深色">
+            <svg xmlns="http://www.w3.org/2000/svg" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20.985 12.486a9 9 0 1 1-9.473-9.472c.405-.022.617.46.402.803a6 6 0 0 0 8.268 8.268c.344-.215.825-.004.803.401"/></svg>
+          </button>
+        </div>
         <button class="btn btn-square" id="settingsBtn" aria-label="设置" title="设置">
-          <svg viewBox="0 0 24 24" fill="none" class="icon"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.6"/><path d="M12 3.5v2m0 13v2M3.5 12h2m13 0h2M6 6l1.4 1.4m9.2 9.2L18 18m0-12-1.4 1.4m-9.2 9.2L6 18" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg>
+          <svg viewBox="0 0 24 24" fill="none" class="icon"><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.6"/><path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.38a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.73l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/></svg>
         </button>
       </div>
     </div>
@@ -46,7 +71,7 @@
 
   <main class="page">
     <section class="hero">
-      <h1>一屏看清<br />所有 AI 额度</h1>
+      <h1>一屏看清所有 AI 额度</h1>
       <p>纯静态页面，凭证加密存在你自己的浏览器里，不经过任何服务器。</p>
     </section>
 
@@ -70,7 +95,8 @@
     </section>
 
     <footer class="page-foot">
-      <span id="footNote">数据仅存于本机浏览器 · 不上传任何第三方</span>
+      <span class="footer-mark">MODULE</span>
+      <span id="footNote" class="footer-note">数据仅存于本机浏览器 · 不上传任何第三方</span>
     </footer>
   </main>
 </div>
@@ -126,9 +152,9 @@
     <section class="drawer-section">
       <h3>数据</h3>
       <p class="hint">
-        所有数据都在你这个浏览器的 localStorage 里。换设备、换浏览器、清缓存都会丢，
-        建议定期导出备份。备份文件包含<strong>明文 Key</strong>，方便完整恢复，
-        但请像保管密码一样保管它，不要发给别人或提交进仓库。
+        所有数据仅存于当前浏览器，换设备、清缓存都会丢失，建议定期导出备份。
+        备份中的 Key 以<strong>混淆</strong>方式存储，不可直接查看，导入时自动恢复；
+        混淆不等于加密，请妥善保管备份文件。
       </p>
       <div class="btn-row">
         <button class="btn btn-outline" id="exportBtn">导出备份</button>

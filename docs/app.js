@@ -13,6 +13,7 @@ import {
   saveState,
   encryptText,
   decryptText,
+  deobfuscateKey,
   maskKey,
   loadHistory,
   pushHistory,
@@ -64,6 +65,46 @@ function toast(msg, isErr = false) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => { el.hidden = true; }, 2600);
 }
+
+/* ---------------- 主题（系统 / 浅色 / 深色） ---------------- */
+
+const darkMq = window.matchMedia('(prefers-color-scheme: dark)');
+
+/** 用户偏好：'system' | 'light' | 'dark'；存储里空串视为 system */
+function savedTheme() {
+  const t = state.stored.settings.theme;
+  return t === 'dark' || t === 'light' ? t : 'system';
+}
+
+/** 偏好 → 实际生效的深浅；system 时看系统当前值 */
+function resolvedTheme(pref = savedTheme()) {
+  return pref === 'dark' || (pref === 'system' && darkMq.matches) ? 'dark' : 'light';
+}
+
+function applyTheme(pref = savedTheme()) {
+  const resolved = resolvedTheme(pref);
+  document.documentElement.dataset.theme = resolved;
+  // 三段式切换按钮的按下态
+  for (const btn of document.querySelectorAll('#themeToggle [data-theme-option]')) {
+    btn.setAttribute('aria-pressed', String(btn.dataset.themeOption === pref));
+  }
+  // 系统选项的提示带上当前实际生效的深浅
+  document.querySelector('#themeToggle [data-theme-option="system"]')
+    ?.setAttribute('title', `系统（当前${resolvedTheme('system') === 'dark' ? '深色' : '浅色'}）`);
+  document.querySelector('meta[name="theme-color"]')
+    ?.setAttribute('content', resolved === 'dark' ? '#09090b' : '#fafafa');
+}
+
+function setThemePreference(pref) {
+  if (pref !== 'system' && pref !== 'light' && pref !== 'dark') return;
+  // system 不落盘，等价于「跟随系统」
+  state.stored.settings.theme = pref === 'system' ? '' : pref;
+  saveState(state.stored);
+  applyTheme(pref);
+}
+
+// 偏好为 system 时，跟随系统深浅色实时变化
+darkMq.addEventListener('change', () => applyTheme());
 
 /* ---------------- 拉取流程 ---------------- */
 
@@ -195,7 +236,7 @@ function sparkline(points) {
   }).join(' ');
 
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" fill="none" aria-hidden="true">
-    <path d="${d}" stroke="#09090b" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" opacity="0.75"/>
+    <path d="${d}" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" opacity="0.75"/>
   </svg>`;
 }
 
@@ -550,33 +591,44 @@ async function importJson(file) {
     state.stored.settings.refreshInterval = data.settings.refreshInterval;
   }
 
-  // 恢复账号：备份里是明文 Key，用本机的加密主密钥重新加密后入库，
-  // 这样「导出 → 换浏览器 → 导入」能完整走通。账号 id 一并恢复，走势历史才能对上。
+  // 恢复账号：备份里的 Key 是固定口令加扰的（防君子不防小人），先解开成明文，
+  // 再用本机的加密主密钥重新加密入库，「导出 → 换浏览器 → 导入」完整走通、无需输口令。
+  // 账号 id 一并恢复，走势历史才能按 id 对上。
   let restoredKeys = false;
+  let skipped = 0; // 备份里有 Key 但解不开的账号数
   if (data.providers && typeof data.providers === 'object') {
     const providers = {};
     for (const [pid, conf] of Object.entries(data.providers)) {
       if (!conf || !Array.isArray(conf.accounts)) continue;
       const accounts = [];
       for (const a of conf.accounts) {
-        if (!a || !a.key) continue; // 旧版备份只有打码 Key，没有明文可恢复，跳过
+        if (!a) continue;
+        let plain = '';
+        if (a.keyBox) {
+          plain = await deobfuscateKey(a.keyBox); // v4：加扰 Key
+          if (!plain) { skipped++; continue; }
+        } else if (a.key) {
+          plain = String(a.key); // v3：明文 Key（旧备份），继续兼容
+        } else {
+          continue; // v2：只有打码 Key，没有可恢复内容
+        }
         accounts.push({
           id: a.id || newAccountId(),
           label: a.label || '',
-          key: await encryptText(a.key),
-          keyMask: maskKey(a.key),
+          key: await encryptText(plain),
+          keyMask: maskKey(plain),
           enabled: a.enabled !== false,
         });
       }
       if (accounts.length) providers[pid] = { accounts };
     }
     if (Object.keys(providers).length) {
-      // 备份里有明文 Key：整体替换，以备份为准
+      // 备份里有可恢复的 Key：整体替换，以备份为准
       state.stored.providers = providers;
       state.results = []; // 旧账号的卡片结果立即作废，等 loadQuota 重拉
       restoredKeys = true;
     }
-    // 备份里没有明文 Key（v2 旧格式）时不动现有账号，避免导入把 Key 清掉
+    // 一个 Key 都解不开时不动现有账号，避免导入把 Key 清掉
   }
 
   saveState(state.stored);
@@ -587,11 +639,15 @@ async function importJson(file) {
   $('#refreshInterval').value = state.stored.settings.refreshInterval;
   renderProviderList();
   renderCards();
-  if (restoredKeys) {
+  if (restoredKeys) loadQuota(); // 拉一次余额，卡片立即有数据
+  if (restoredKeys && !skipped) {
     toast('已导入：账号、Key、设置与历史全部恢复');
-    loadQuota(); // 拉一次余额，卡片立即有数据
+  } else if (restoredKeys) {
+    toast(`已导入，但备份里 ${skipped} 个账号的 Key 解不开，已跳过`, true);
+  } else if (skipped) {
+    toast('导入失败：备份里的 Key 全部解不开（文件损坏或版本不符），账号未动', true);
   } else {
-    toast('已导入设置与历史（备份不含明文 Key，账号未动）');
+    toast('已导入设置与历史（备份不含可恢复的 Key，账号未动）');
   }
 }
 
@@ -599,6 +655,10 @@ async function importJson(file) {
 
 $('#refreshBtn').addEventListener('click', () => loadQuota());
 
+$('#themeToggle').addEventListener('click', (e) => {
+  const btn = e.target.closest('[data-theme-option]');
+  if (btn) setThemePreference(btn.dataset.themeOption);
+});
 $('#settingsBtn').addEventListener('click', openDrawer);
 $('#emptySettingsBtn').addEventListener('click', openDrawer);
 $('#closeDrawer').addEventListener('click', closeDrawer);
@@ -629,7 +689,17 @@ $('#chips').addEventListener('click', (e) => {
 
 $('#searchInput').addEventListener('input', (e) => {
   state.filter.q = e.target.value;
+  $('#searchClear').hidden = !e.target.value;
   renderCards();
+});
+
+$('#searchClear').addEventListener('click', () => {
+  const input = $('#searchInput');
+  input.value = '';
+  state.filter.q = '';
+  $('#searchClear').hidden = true;
+  renderCards();
+  input.focus();
 });
 
 $('#refreshInterval').addEventListener('change', (e) => {
@@ -650,7 +720,7 @@ $('#exportBtn').addEventListener('click', async () => {
   try {
     const snap = await exportSnapshot(state.stored);
     downloadJson(snap, `module-backup-${Date.now()}.json`);
-    toast('已导出（含明文 Key，请妥善保管备份文件）');
+    toast('已导出（Key 已混淆存储，请妥善保管）');
   } catch (err) {
     toast(`导出失败：${err.message}`, true);
   }
@@ -681,6 +751,8 @@ $('#clearBtn').addEventListener('click', async () => {
   $('#refreshInterval').value = state.stored.settings.refreshInterval;
   $('#proxyUrl').value = state.stored.settings.proxyUrl || '';
   applyProxyContext();
+  // 主题偏好也被一并清掉，回到跟随系统
+  applyTheme();
   toast('已清空');
 });
 
@@ -701,6 +773,7 @@ document.addEventListener('visibilitychange', () => {
 /* ---------------- 起飞 ---------------- */
 
 function boot() {
+  applyTheme();
   renderProviderList();
   $('#refreshInterval').value = state.stored.settings.refreshInterval;
   $('#proxyUrl').value = state.stored.settings.proxyUrl || '';

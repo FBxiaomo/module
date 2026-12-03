@@ -99,7 +99,9 @@ const DEFAULT_STATE = {
   // proxyUrl：用户自建转发代理地址，默认空 = 全部直连。
   // 导入备份时不会恢复这个字段（见 app.js importJson），
   // 避免别人的备份悄悄把请求改道到不受信任的代理。
-  settings: { refreshInterval: 60, proxyUrl: '' },
+  // theme：'light' | 'dark'，空串 = 跟随系统深浅色；index.html 头部内联脚本
+  // 会在首屏前读它设置 <html data-theme>，避免刷新闪白。导入备份时不恢复。
+  settings: { refreshInterval: 60, proxyUrl: '', theme: '' },
   // { [providerId]: { accounts: [{ id, label, key: <密文>, keyMask, enabled }] } }
   // 同一服务商可以挂多个账号（多份 Key），每份各自一张卡片
   providers: {},
@@ -205,13 +207,55 @@ export function clearHistory() {
   localStorage.removeItem(LS_HISTORY);
 }
 
+/* ---------------- 备份 Key 加扰（防君子不防小人） ---------------- */
+
+/**
+ * 备份里的 Key 不存明文，但也做不到真加密——真加密就得让用户输口令，导入就不无缝了。
+ * 折中：AES-GCM + 固定口令，口令就写在开源代码里。
+ *   挡得住：文件被翻看 / 截图 / 误传时肉眼直接看到 Key（grep 不到 sk-）；
+ *   挡不住：会读源码的有心人。这层纸对所有人透明，说清楚才不算骗自己。
+ */
+const BACKUP_SECRET = 'module-backup-obfuscation/1:加扰不是加密，请妥善保管备份文件';
+
+let backupKeyPromise = null;
+function backupKey() {
+  if (!backupKeyPromise) {
+    backupKeyPromise = crypto.subtle
+      .digest('SHA-256', enc.encode(BACKUP_SECRET))
+      .then((raw) => crypto.subtle.importKey('raw', raw, 'AES-GCM', false, ['encrypt', 'decrypt']));
+  }
+  return backupKeyPromise;
+}
+
+export async function obfuscateKey(plain) {
+  const key = await backupKey();
+  const iv = crypto.getRandomValues(new Uint8Array(12));
+  const data = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, key, enc.encode(plain));
+  return { iv: b64(iv), data: b64(data) };
+}
+
+/** 解不开（文件被改动 / 未来口令轮换过）返回 ''，怎么提示交给调用方 */
+export async function deobfuscateKey(box) {
+  if (!box || !box.iv || !box.data) return '';
+  try {
+    const key = await backupKey();
+    const plain = await crypto.subtle.decrypt(
+      { name: 'AES-GCM', iv: unb64(box.iv) },
+      key,
+      unb64(box.data)
+    );
+    return dec.decode(plain);
+  } catch {
+    return '';
+  }
+}
+
 /* ---------------- 导出 / 导入（手动备份） ---------------- */
 
 /**
- * 导出完整备份（含明文 Key）。
- * 备份的意义就是换浏览器 / 换设备后能原样恢复，所以导出前先解密；
+ * 导出完整备份。备份的意义就是换浏览器 / 换设备后能原样恢复：
+ * 先用本机主密钥解开存储密文，再用固定口令加扰成 keyBox 写进文件；
  * 账号 id 一并导出，导入后走势历史才能按 id 对上。
- * 注意：产物是普通 JSON、里面是明文凭证，务必提醒用户妥善保管。
  */
 export async function exportSnapshot(state) {
   const providers = {};
@@ -227,7 +271,7 @@ export async function exportSnapshot(state) {
       accounts.push({
         id: a.id || '',
         label: a.label || '',
-        key: plain,
+        keyBox: await obfuscateKey(plain),
         enabled: a.enabled !== false,
       });
     }
@@ -238,7 +282,7 @@ export async function exportSnapshot(state) {
   }
   return {
     app: 'module',
-    version: 3,
+    version: 4,
     exportedAt: new Date().toISOString(),
     settings: state.settings,
     providers,
