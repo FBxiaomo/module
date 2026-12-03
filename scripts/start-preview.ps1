@@ -1,4 +1,7 @@
-﻿param([switch]$Serve)
+# 请通过双击仓库根目录的 start-preview.bat 来启动（由"用户"启动才能常驻）。
+# 如果由 AI Agent 在它自己的命令里启动，无论用哪种方式（隐藏窗口/分离进程/后台任务），
+# 服务都会在 AI 那一轮操作结束时被系统连同整个进程树一起回收 —— 已实测验证。
+param([switch]$Serve)
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot

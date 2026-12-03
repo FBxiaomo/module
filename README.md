@@ -85,6 +85,10 @@ docs/                  整个站点，部署时只需要这个目录
 
 ## 本地预览
 
+**Windows：直接双击仓库根目录的 `start-preview.bat`**，会自动起服务并打开浏览器。
+
+其它系统：
+
 ```bash
 npx serve docs
 # 或
@@ -92,6 +96,10 @@ python -m http.server 5173 --directory docs
 ```
 
 必须用 HTTP 打开，不能双击 `index.html`（ES Module 在 `file://` 下会被浏览器拦截）。
+
+> 让 AI 帮忙改代码时：请**自己**双击 `start-preview.bat` 启动服务。
+> 由 AI 启动的服务会在 AI 每轮操作结束时被系统自动回收（进程树清理），这不是 bug。
+> 纯静态页面改完代码刷新浏览器即可，服务本身永远不需要重启。详见 [AGENTS.md](AGENTS.md)。
 
 ## 部署到 GitHub Pages
 
