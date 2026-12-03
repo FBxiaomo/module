@@ -212,7 +212,10 @@ function errKindOf(r) {
   // CORS 要排在 NETWORK 之前：这个原因更需要说清楚，不能笼统说成「连接失败」
   if (code === 'CORS_BLOCKED') return '接口未开放跨域';
   if (code === 'PROXY') return '代理不可用';
-  if (code === 'AUTH' || /鉴权|unauthor|invalid.*key|token/i.test(msg)) return '凭证无效';
+  if (code === 'NO_PLAN') return '无生效套餐';
+  if (code === 'NO_ENTITLEMENT') return '无订阅权限';
+  // 排除 NO_PLAN 的场景后再判 AUTH，避免把「没套餐」误报成「凭证无效」
+  if (code === 'AUTH' || (/鉴权|unauthor|invalid.*key/i.test(msg) && !/no active token plan/i.test(msg))) return '凭证无效';
   if (code === 'NO_KEY' || /未配置|没有.*key/i.test(msg)) return '尚未配置';
   if (code === 'RATE_LIMIT' || /限流|rate.?limit|429/i.test(msg)) return '触发限流';
   if (code === 'NETWORK' || /网络|timeout|fetch|ENOTFOUND|ECONN/i.test(msg)) return '连接失败';

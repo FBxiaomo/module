@@ -56,7 +56,19 @@ function amountText(v, unit = 'CNY') {
 
 /** Token Plan：积分余量 */
 async function fetchTokenPlan(apiKey) {
-  const json = await requestJson(`${TP_BASE}/token_plan`, { headers: auth(apiKey), viaProxy: true });
+  let json;
+  try {
+    json = await requestJson(`${TP_BASE}/token_plan`, { headers: auth(apiKey), viaProxy: true });
+  } catch (err) {
+    // Key 有效但名下没有生效中的 Token Plan（未开通/已过期/已退订）——不是凭证问题
+    if (err.code === 'AUTH' && /no active token plan/i.test(err.message || '')) {
+      throw new AdapterError('Key 有效，但该账号没有生效中的 Token Plan（未开通或已过期）', {
+        code: 'NO_PLAN',
+        raw: err.raw,
+      });
+    }
+    throw err;
+  }
   const q = json.quota || {};
   const total = Number(q.total_credits);
   const used = Number(q.used_credits);
@@ -145,7 +157,21 @@ export default {
 
   async fetchQuota(apiKey) {
     // Token Plan 专用 Key 以 tp- 开头，走积分接口；其余按量计费走余额
-    if (String(apiKey).startsWith('tp-')) return fetchTokenPlan(apiKey);
-    return fetchPayAsYouGo(apiKey);
+    try {
+      if (String(apiKey).startsWith('tp-')) return await fetchTokenPlan(apiKey);
+      return await fetchPayAsYouGo(apiKey);
+    } catch (err) {
+      // 直连被 CORS 拦（没配代理的默认场景）：把「为什么」升格成「怎么办」，
+      // 给陌生访客一条可执行的路径，而不是一句解释。
+      if (err.code === 'CORS_BLOCKED') {
+        throw new AdapterError(
+          '小米的财务接口未开放跨域，浏览器直连被拦。想用这张卡：部署自己的转发代理'
+          + '（仓库 proxy/worker.js 模板，Cloudflare 上约两分钟），然后在设置「转发代理」里填地址。'
+          + '详见 README「可选转发代理」一节。',
+          { code: 'CORS_BLOCKED', raw: err.raw }
+        );
+      }
+      throw err;
+    }
   },
 };
