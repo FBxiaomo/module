@@ -2,6 +2,12 @@
 
 一屏看清所有 AI 服务的余额、额度与重置时间。**纯静态页面**，不需要服务器，不需要数据库，打开网页就能用。
 
+**在线体验：https://fbxiaomo.github.io/module/**
+
+> 打开后点右上角齿轮填入各家 API Key，凭证加密保存在你自己的浏览器里，不经过任何服务器。
+
+## 目录结构
+
 ```
 docs/                  整个站点，部署时只需要这个目录
   index.html
@@ -22,6 +28,16 @@ docs/                  整个站点，部署时只需要这个目录
 | Moonshot / Kimi | `/v1/users/me/balance` | 现金余额、代金券 |
 | SiliconFlow | `/v1/user/info` | 总余额、赠送余额 |
 | OpenRouter | `/api/v1/credits` | 总额度、已用、进度条 |
+
+## 当前支持的服务商
+
+| 服务商 | 类别 | 凭证 Key | 余额/额度 |
+|---|---|---|---|
+| OpenCode Go | 订阅制 | `sk-...` | 5 小时 / 每周 / 每月 三重限额 |
+| DeepSeek | 按量计费 | `sk-...` | 充值余额 + 赠送余额 |
+| Moonshot / Kimi | 按量计费 | `sk-...` | 现金余额 + 代金券 |
+| SiliconFlow | 按量计费 | `sk-...` | 总余额 + 赠送余额 |
+| OpenRouter | 按量计费 | `sk-or-v1-...` | 总额度 + 已用额度 |
 
 ## 数据存在哪
 
