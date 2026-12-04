@@ -115,6 +115,7 @@
     <section class="drawer-section">
       <h3>服务商</h3>
       <p class="hint">只填你要用的，其余留空。同一家服务商有多个账号，可以分别添加，每个账号各出一张卡片。Key 加密后存在本机，刷新页面不用重填。</p>
+      <p class="hint">账号行的「订阅」可以手动记录月费与续费日期，会显示在卡片上。列表最后一项「自定义余额接口」填 URL 与取值路径，任何返回余额 JSON 的服务（New API / One API 中转站、自建网关）都能上卡，具体填法点该项的「填写教程」。</p>
       <div id="providerList" class="provider-list"></div>
     </section>
 
@@ -132,10 +133,10 @@
     <section class="drawer-section">
       <h3>转发代理（可选）</h3>
       <p class="hint">
-        仅用于 Xiaomi MiMo—小米 的财务接口（它没有开放跨域）。留空则直连，小米卡片会显示「接口未开放跨域」。
+        用于被 CORS 拦住的财务接口：Xiaomi MiMo—小米（未开放跨域）与 MiniMax（按 Origin 白名单放行：localhost 直连可用，127.0.0.1 与 GitHub Pages 等线上地址会被拦）。留空则直连，相应卡片会显示「接口未开放跨域」。
       </p>
       <p class="hint warn">
-        <strong>填了代理之后，你的小米 API Key 会以明文经过该代理。</strong>
+        <strong>填了代理之后，你的小米 / MiniMax API Key 会以明文经过该代理。</strong>
         请只填自己部署、自己信任的代理；不要用别人提供的地址。
       </p>
       <div class="provider-form">
@@ -176,6 +177,20 @@
 </aside>
 
 <div class="toast" id="toast" hidden></div>
+
+<!-- 教程弹窗：adapter 声明了 helpHtml（目前是自定义余额接口）才有入口 -->
+<div class="drawer-mask" id="helpMask" hidden></div>
+<div class="help-modal" id="helpModal" hidden role="dialog" aria-modal="true" aria-labelledby="helpTitle">
+  <span class="corner one"></span><span class="corner two"></span>
+  <span class="corner three"></span><span class="corner four"></span>
+  <header class="help-head">
+    <h2 id="helpTitle">填写教程</h2>
+    <button class="btn btn-square" id="helpClose" aria-label="关闭">
+      <svg viewBox="0 0 24 24" fill="none" class="icon"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg>
+    </button>
+  </header>
+  <div class="help-body" id="helpBody"></div>
+</div>
 
 <script type="module" src="./app.js"></script>
 </body>

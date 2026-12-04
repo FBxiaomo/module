@@ -1028,6 +1028,37 @@ input[type="number"] { width: 68px; text-align: center; }
 
 .provider-form { display: flex; gap: 6px; }
 .provider-form input { height: 30px; font-size: 11.5px; }
+/* adapter 声明了账号级参数（自定义接口）时，表单变多行网格，避免一行挤成一团 */
+.provider-form.multi { flex-wrap: wrap; }
+.provider-form.multi .key-input { flex: 1 1 100%; }
+.provider-form.multi .field-input {
+  flex: 1 1 30%;
+  min-width: 130px;
+  height: 28px;
+  font-size: 11px;
+  padding: 0 8px;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  color: var(--fg);
+  font-family: var(--mono);
+}
+.provider-form.multi .field-input:focus {
+  border-color: var(--focus-ring);
+  box-shadow: 0 0 0 1px var(--focus-ring);
+  outline: none;
+}
+.provider-form.multi > .btn { flex: none; }
+
+/* 账号行里的订阅标记 */
+.account-tag {
+  font-family: var(--mono);
+  font-size: 9px;
+  letter-spacing: 0.3px;
+  color: var(--strong-fg);
+  background: var(--tint);
+  padding: 1px 4px;
+  flex: none;
+}
 
 /* 账号列表：同一服务商下的多个 Key */
 .account-list {
@@ -1113,6 +1144,96 @@ input[type="number"] { width: 68px; text-align: center; }
   color: var(--faint);
   text-transform: uppercase;
 }
+
+/* ---------------- 教程弹窗 ----------------
+   自定义余额接口等声明了 helpHtml 的 adapter，「填写教程」入口弹出的面板。
+   压在设置抽屉之上：mask 50 / 面板 51（抽屉是 40 / 41）。 */
+
+#helpMask { z-index: 50; }
+
+.help-modal {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 51;
+  display: flex;
+  flex-direction: column;
+  width: min(620px, calc(100vw - 32px));
+  max-height: min(680px, calc(100vh - 48px));
+  background: var(--bg);
+  border: 1px solid var(--line);
+  animation: pop 0.18s var(--ease);
+}
+@keyframes pop { from { opacity: 0; transform: translate(-50%, -48%); } }
+
+.help-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: var(--header-h);
+  padding: 0 16px;
+  border-bottom: 1px solid var(--line-soft);
+  flex: none;
+}
+.help-head h2 {
+  margin: 0;
+  font-family: var(--mono);
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.44px;
+  text-transform: uppercase;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.help-body {
+  padding: 16px 18px 22px;
+  overflow-y: auto;
+  font-size: 12.5px;
+  line-height: 1.7;
+  color: var(--subtle-fg);
+}
+.help-body p { margin: 8px 0; }
+.help-body h4 {
+  margin: 20px 0 8px;
+  font-family: var(--mono);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.8px;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+.help-body h4:first-child { margin-top: 0; }
+.help-body ol,
+.help-body ul { margin: 8px 0; padding-left: 20px; }
+.help-body li { margin: 7px 0; }
+.help-body strong { color: var(--strong-fg); font-weight: 600; }
+
+.help-body table {
+  width: 100%;
+  margin: 10px 0;
+  border-collapse: collapse;
+  font-size: 11.5px;
+}
+.help-body th,
+.help-body td {
+  border: 1px solid var(--line-soft);
+  padding: 5px 8px;
+  text-align: left;
+  vertical-align: top;
+}
+.help-body th {
+  background: var(--tint);
+  color: var(--faint);
+  font-family: var(--mono);
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+}
+.help-body td { color: var(--strong-fg); }
 
 /* ---------------- Toast ---------------- */
 

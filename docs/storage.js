@@ -267,12 +267,17 @@ export async function exportSnapshot(state) {
       const plain = await decryptText(a.key);
       // 解不开（如换了浏览器、IndexedDB 被清）就中止导出，
       // 宁可不给备份，也不能给一份「看起来完整、其实缺 Key」的残缺备份。
-      if (!plain) { undecryptable.push(a.label ? `${pid}/${a.label}` : pid); continue; }
+      // 例外：无鉴权自定义接口的账号本来就存空令牌（isEmpty），不算失败。
+      if (!plain && !a.isEmpty) { undecryptable.push(a.label ? `${pid}/${a.label}` : pid); continue; }
       accounts.push({
         id: a.id || '',
         label: a.label || '',
         keyBox: await obfuscateKey(plain),
         enabled: a.enabled !== false,
+        // v5：账号级参数（自定义接口的 URL/路径）与订阅记录一并进备份
+        ...(a.isEmpty && !plain ? { isEmpty: true } : {}),
+        ...(a.fields && typeof a.fields === 'object' ? { fields: a.fields } : {}),
+        ...(a.plan && typeof a.plan === 'object' ? { plan: a.plan } : {}),
       });
     }
     if (accounts.length) providers[pid] = { accounts };
@@ -282,7 +287,7 @@ export async function exportSnapshot(state) {
   }
   return {
     app: 'module',
-    version: 4,
+    version: 5,
     exportedAt: new Date().toISOString(),
     settings: state.settings,
     providers,

@@ -4,8 +4,12 @@
 param([switch]$Serve)
 
 $ErrorActionPreference = 'Stop'
+
 $root = Split-Path -Parent $PSScriptRoot
-$url = 'http://127.0.0.1:5173/'
+# 注意必须用 localhost 而不是 127.0.0.1：两者的浏览器 Origin 不同，
+# MiniMax 等服务的 CORS 白名单只放行 localhost 源（任意端口），
+# 用 127.0.0.1 打开面板会导致 MiniMax 卡片显示「接口未开放跨域」。
+$url = 'http://localhost:5173/'
 $port = 5173
 
 function Test-Preview {

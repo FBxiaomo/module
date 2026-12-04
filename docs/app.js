@@ -120,7 +120,8 @@ async function runOne(adapter, apiKey, base = {}) {
     category: adapter.category,
   };
   try {
-    const r = await adapter.fetchQuota(apiKey);
+    // fields = 账号级参数（自定义接口的 URL / 路径等，明文存储，不是机密）
+    const r = await adapter.fetchQuota(apiKey, base.fields || {});
     return {
       ...identity,
       latency: Date.now() - started,
@@ -178,8 +179,9 @@ async function loadQuota() {
             name: adapter.name,
             vendor: adapter.vendor,
             category: adapter.category,
+            fields: acc.fields || {}, // adapter 声明了 accountFields 时才有内容
           };
-          if (!key) {
+          if (!key && !adapter.allowEmptyKey) {
             return {
               ...base, ok: false, code: 'NO_KEY',
               error: '本机密钥丢失，无法解密已保存的 Key，请重新填写',
@@ -238,6 +240,34 @@ function sparkline(points) {
   return `<svg class="spark" viewBox="0 0 ${W} ${H}" fill="none" aria-hidden="true">
     <path d="${d}" stroke="currentColor" stroke-width="1.1" stroke-linejoin="round" stroke-linecap="round" opacity="0.75"/>
   </svg>`;
+}
+
+/** 按账号 id 反查存储里的账号配置（读订阅记录用） */
+function findAccount(id) {
+  for (const conf of Object.values(state.stored.providers || {})) {
+    for (const acc of conf.accounts || []) {
+      if (acc && acc.id === id) return acc;
+    }
+  }
+  return null;
+}
+
+/** 订阅记录 → 卡片上的一行指标；没记录返回 null */
+function planRowOf(acc) {
+  const p = acc?.plan;
+  if (!p || typeof p.price !== 'number') return null;
+  let value = `${formatPlanPrice(p)}/月`;
+  if (p.renewAt) {
+    const d = new Date(`${p.renewAt}T00:00:00`);
+    if (!Number.isNaN(d.getTime())) {
+      const days = Math.ceil((d.getTime() - Date.now()) / 86_400_000);
+      const dateText = `${d.getMonth() + 1}月${d.getDate()}日`;
+      value += days > 0 ? ` · ${dateText}续费（${days} 天）`
+        : days === 0 ? ' · 今天续费'
+        : ` · ${dateText}已到期`;
+    }
+  }
+  return { label: '订阅', value };
 }
 
 function statusOf(r) {
@@ -309,7 +339,8 @@ function cardHtml(r) {
   const unitHtml = needUnit ? `<span class="unit">${esc(h.unit)}</span>` : '';
   const st = statusOf(r);
 
-  const stats = (r.metrics || []).map((m) => `
+  const planRow = planRowOf(findAccount(r.id));
+  const stats = [...(r.metrics || []), ...(planRow ? [planRow] : [])].map((m) => `
     <div class="stat"><span>${esc(m.label)}</span><b>${esc(m.value)}${m.unit ? ` ${esc(m.unit)}` : ''}</b></div>
   `).join('');
 
@@ -407,14 +438,26 @@ function renderProviderList() {
       ? `${activeCount}/${accounts.length} 启用`
       : '未配置';
 
+    // adapter 声明的账号级参数（目前只有自定义接口在用）：跟在 Key 输入框后面
+    const extraInputs = (item.accountFields || []).map((f) => {
+      if (f.type === 'select') {
+        const opts = (f.options || []).map((o) => `<option value="${esc(o)}" ${o === f.default ? 'selected' : ''}>${esc(o)}</option>`).join('');
+        return `<select class="field-input" data-field="${esc(f.name)}" aria-label="${esc(f.label)}">${opts}</select>`;
+      }
+      return `<input type="text" class="field-input" data-field="${esc(f.name)}" placeholder="${esc(f.label)}：${esc(f.placeholder || '')}" autocomplete="off" spellcheck="false" />`;
+    }).join('');
+
     const rows = accounts.map((acc) => `
       <div class="account-row" data-acc="${esc(acc.id)}">
         <div class="account-main">
           <span class="account-label" title="${esc(acc.label || '')}">${esc(acc.label || '未命名账号')}</span>
           <span class="account-mask">${esc(acc.keyMask || '已配置')}</span>
+          ${acc.plan && typeof acc.plan.price === 'number' ? `<span class="account-tag" title="订阅记录">${esc(formatPlanPrice(acc.plan))}/月</span>` : ''}
         </div>
         <div class="account-actions">
           <button class="btn btn-outline btn-sm" data-act="rename">改名</button>
+          <button class="btn btn-outline btn-sm" data-act="plan" data-acc="${esc(acc.id)}">订阅</button>
+          ${item.accountFields ? `<button class="btn btn-outline btn-sm" data-act="editfields" data-acc="${esc(acc.id)}">改配置</button>` : ''}
           <button class="btn btn-outline btn-sm" data-act="toggle" data-acc="${esc(acc.id)}">${acc.enabled !== false ? '停用' : '启用'}</button>
           <button class="btn btn-outline btn-sm" data-act="delete" data-acc="${esc(acc.id)}">删除</button>
         </div>
@@ -428,17 +471,26 @@ function renderProviderList() {
           <span class="provider-status ${statusCls}">${statusText}</span>
         </div>
         ${rows ? `<div class="account-list">${rows}</div>` : ''}
-        <div class="provider-form">
+        <div class="provider-form ${extraInputs ? 'multi' : ''}">
           <input type="password" class="key-input" placeholder="${esc(item.keyHint || 'API Key')}" autocomplete="off" spellcheck="false" />
+          ${extraInputs}
           <button class="btn btn-primary btn-sm" data-act="save">添加</button>
         </div>
         <div class="provider-actions">
-          ${item.consoleUrl ? `<a class="link" href="${esc(item.consoleUrl)}" target="_blank" rel="noreferrer noopener">获取 Key</a>` : '<span></span>'}
+          ${item.consoleUrl ? `<a class="link" href="${esc(item.consoleUrl)}" target="_blank" rel="noreferrer noopener">获取 Key</a>` : ''}
+          ${item.helpHtml ? `<button type="button" class="link" data-act="help">填写教程</button>` : ''}
+          ${!item.consoleUrl && !item.helpHtml ? '<span></span>' : ''}
           <span class="spacer"></span>
           ${accounts.length ? `<span class="hint-inline">同一家可加多个账号，各自出卡</span>` : ''}
         </div>
       </div>`;
   }).join('');
+}
+
+/** 订阅记录的价格展示：CNY/USD/EUR 用符号，其它币种带缩写 */
+function formatPlanPrice(plan) {
+  const sym = { CNY: '¥', USD: '$', EUR: '€' }[plan.currency] || `${plan.currency || ''} `;
+  return `${sym}${plan.price}`;
 }
 
 async function handleProviderAction(e) {
@@ -452,24 +504,112 @@ async function handleProviderAction(e) {
   if (!Array.isArray(conf.accounts)) conf.accounts = [];
 
   try {
+    // 教程弹窗（自定义余额接口等声明了 helpHtml 的 adapter）
+    if (act === 'help') {
+      const adapter = byId[pid];
+      if (adapter?.helpHtml) openHelp(adapter);
+      return;
+    }
+
     if (act === 'save') {
       const input = item.querySelector('.key-input');
       const val = input.value.trim();
-      if (!val) { toast('先填一个 API Key', true); return; }
+      const adapter = byId[pid];
+      if (!val && !adapter?.allowEmptyKey) { toast('先填一个 API Key', true); return; }
+
+      // 收集 adapter 声明的账号级参数（自定义接口的 URL / 路径等）
+      let fields;
+      if (adapter?.accountFields) {
+        fields = {};
+        for (const f of adapter.accountFields) {
+          const el = item.querySelector(`[data-field="${f.name}"]`);
+          fields[f.name] = String(el?.value ?? f.default ?? '').trim();
+        }
+        for (const f of adapter.accountFields) {
+          if (f.required && !fields[f.name]) { toast(`「${f.label}」还没填`, true); return; }
+        }
+      }
+
       btn.disabled = true;
       const seq = conf.accounts.length + 1;
       conf.accounts.push({
         id: newAccountId(),
         label: `账号 ${seq}`,
+        // 空令牌也照常加密存储（无鉴权接口），配 isEmpty 标记与「解密失败」区分
         key: await encryptText(val),
-        keyMask: maskKey(val),
+        keyMask: val ? maskKey(val) : '无需令牌',
         enabled: true,
+        ...(fields ? { fields } : {}),
+        ...(val ? {} : { isEmpty: true }),
       });
       saveState(state.stored);
       input.value = '';
+      if (fields) {
+        for (const el of item.querySelectorAll('.field-input')) {
+          const f = adapter.accountFields.find((x) => x.name === el.dataset.field);
+          el.value = f?.default ?? '';
+        }
+      }
       renderProviderList();
       toast('已添加，正在拉取额度');
       await loadQuota();
+    }
+
+    if (act === 'editfields') {
+      const adapter = byId[pid];
+      const row = btn.closest('.account-row');
+      const acc = conf.accounts.find((a) => a.id === row.dataset.acc);
+      if (!acc || !adapter?.accountFields) return;
+      const fields = { ...(acc.fields || {}) };
+      for (const f of adapter.accountFields) {
+        const cur = fields[f.name] ?? f.default ?? '';
+        const next = prompt(`${adapter.name} · ${f.label}\n（取消 = 保留当前值）`, cur);
+        if (next === null) continue;
+        fields[f.name] = next.trim();
+      }
+      for (const f of adapter.accountFields) {
+        if (f.required && !fields[f.name]) { toast(`「${f.label}」不能为空，没有保存`, true); return; }
+      }
+      acc.fields = fields;
+      saveState(state.stored);
+      renderProviderList();
+      toast('配置已更新，正在重新拉取');
+      await loadQuota();
+    }
+
+    if (act === 'plan') {
+      const row = btn.closest('.account-row');
+      const acc = conf.accounts.find((a) => a.id === row.dataset.acc);
+      if (!acc) return;
+      const cur = acc.plan || {};
+      const curPrice = typeof cur.price === 'number'
+        ? `${cur.price}${cur.currency && cur.currency !== 'CNY' ? ` ${cur.currency}` : ''}`
+        : '';
+      const priceInput = prompt(
+        '订阅月费：数字，可跟币种（如 99 或 99 USD）。\n留空并确定 = 清除订阅记录',
+        curPrice
+      );
+      if (priceInput === null) return;
+      const trimmed = priceInput.trim();
+      if (!trimmed) {
+        delete acc.plan;
+        saveState(state.stored);
+        renderProviderList();
+        renderCards();
+        toast('已清除订阅记录');
+        return;
+      }
+      const m = trimmed.match(/^(\d+(?:\.\d+)?)\s*([A-Za-z]{2,8})?$/);
+      if (!m) { toast('格式：数字，可跟币种，例如 99 或 99 USD', true); return; }
+      const renewInput = prompt('续费/到期日期（YYYY-MM-DD，可留空）', cur.renewAt || '');
+      if (renewInput === null) return;
+      const renewAt = renewInput.trim();
+      if (renewAt && !/^\d{4}-\d{2}-\d{2}$/.test(renewAt)) { toast('日期格式：YYYY-MM-DD', true); return; }
+      acc.plan = { price: Number(m[1]), currency: (m[2] || 'CNY').toUpperCase(), renewAt };
+      saveState(state.stored);
+      renderProviderList();
+      renderCards();
+      toast('订阅记录已保存');
     }
 
     if (act === 'rename') {
@@ -527,6 +667,24 @@ function openDrawer() {
 function closeDrawer() {
   $('#drawer').hidden = true;
   $('#drawerMask').hidden = true;
+}
+
+/* ---------------- 教程弹窗 ---------------- */
+
+/**
+ * adapter 声明了 helpHtml（目前是自定义余额接口）才有入口。
+ * helpHtml 是本仓库自己写的静态教程，与 index.html 同级信任，直接注入不过 esc。
+ */
+function openHelp(adapter) {
+  $('#helpTitle').textContent = `${adapter.name} · 填写教程`;
+  $('#helpBody').innerHTML = adapter.helpHtml;
+  $('#helpModal').hidden = false;
+  $('#helpMask').hidden = false;
+}
+
+function closeHelp() {
+  $('#helpModal').hidden = true;
+  $('#helpMask').hidden = true;
 }
 
 /* ---------------- 转发代理（可选，仅小米用） ---------------- */
@@ -606,7 +764,8 @@ async function importJson(file) {
         let plain = '';
         if (a.keyBox) {
           plain = await deobfuscateKey(a.keyBox); // v4：加扰 Key
-          if (!plain) { skipped++; continue; }
+          // 空令牌（无鉴权的自定义接口）是合法状态，别当成解密失败跳过
+          if (!plain && !a.isEmpty) { skipped++; continue; }
         } else if (a.key) {
           plain = String(a.key); // v3：明文 Key（旧备份），继续兼容
         } else {
@@ -616,8 +775,12 @@ async function importJson(file) {
           id: a.id || newAccountId(),
           label: a.label || '',
           key: await encryptText(plain),
-          keyMask: maskKey(plain),
+          keyMask: plain ? maskKey(plain) : '无需令牌',
           enabled: a.enabled !== false,
+          // v5：账号级参数（自定义接口的 URL/路径）与订阅记录一并恢复
+          ...(a.fields && typeof a.fields === 'object' ? { fields: a.fields } : {}),
+          ...(a.plan && typeof a.plan === 'object' ? { plan: a.plan } : {}),
+          ...(a.isEmpty && !plain ? { isEmpty: true } : {}),
         });
       }
       if (accounts.length) providers[pid] = { accounts };
@@ -663,10 +826,12 @@ $('#settingsBtn').addEventListener('click', openDrawer);
 $('#emptySettingsBtn').addEventListener('click', openDrawer);
 $('#closeDrawer').addEventListener('click', closeDrawer);
 $('#drawerMask').addEventListener('click', closeDrawer);
+$('#helpClose').addEventListener('click', closeHelp);
+$('#helpMask').addEventListener('click', closeHelp);
 
 $('#providerList').addEventListener('click', handleProviderAction);
 $('#providerList').addEventListener('keydown', (e) => {
-  if (e.key === 'Enter' && e.target.classList.contains('key-input')) {
+  if (e.key === 'Enter' && (e.target.classList.contains('key-input') || e.target.classList.contains('field-input'))) {
     e.preventDefault();
     e.target.closest('.provider-item').querySelector('[data-act="save"]').click();
   }
@@ -757,7 +922,11 @@ $('#clearBtn').addEventListener('click', async () => {
 });
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') closeDrawer();
+  if (e.key === 'Escape') {
+    // 教程弹窗压在抽屉之上：先关弹窗，下一次 Esc 才关抽屉
+    if (!$('#helpModal').hidden) closeHelp();
+    else closeDrawer();
+  }
   if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
     e.preventDefault();
     $('#searchInput').focus();

@@ -25,6 +25,6 @@ AI 的每条 shell 命令都运行在一个 Windows 作业对象（job object）
 ## 项目结构速览
 
 - `docs/`：整个站点（部署只需此目录），入口 `index.html`，主逻辑 `app.js`，每家服务商一个 `adapters/*.js`。
-- `proxy/worker.js`：可选的 Cloudflare Worker 转发模板（仅小米财务接口用），默认不启用。
+- `proxy/worker.js`：可选的 Cloudflare Worker 转发模板（小米财务接口与 MiniMax 全部端点共用），默认不启用。
 - `scripts/start-preview.ps1`：预览启动脚本（由 `start-preview.bat` 调用，供用户双击）。
 - 新增服务商的规范见 `README.md`「加一个新服务商」。
